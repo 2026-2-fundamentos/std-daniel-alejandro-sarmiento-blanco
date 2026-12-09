@@ -1,3 +1,6 @@
+import pandas as pd
+
+
 def pregunta_10():
     """
     Usando `data/tbl0.tsv`, construya para cada categoría de la columna `c1`
@@ -15,4 +18,9 @@ def pregunta_10():
         ...
     """
 
-    raise NotImplementedError
+    df = pd.read_csv("data/tbl0.tsv", sep="\t")
+    result = df.groupby("c1")["c2"].agg(
+        lambda values: ":".join(str(value) for value in sorted(values))
+    )
+
+    return result.to_frame()
