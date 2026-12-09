@@ -1,162 +1,77 @@
-import glob
-import os.path
-import shutil
-import string
-import time
-
-ACTIVITY_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_FOLDER = os.path.join(ACTIVITY_FOLDER, "data")
-INPUT_FOLDER = os.path.join(ACTIVITY_FOLDER, "temp", "input")
-OUTPUT_FOLDER = os.path.join(ACTIVITY_FOLDER, "temp", "output")
-SUBMISSION_FOLDER = os.path.join(ACTIVITY_FOLDER, "submission")
+import csv
+import json
+from pathlib import Path
 
 
+PROJECT_FOLDER = Path(__file__).resolve().parents[1]
+INPUT_FILE = PROJECT_FOLDER / "data" / "drivers.csv"
+OUTPUT_FILE = PROJECT_FOLDER / "submission" / "drivers.json"
 
-# La carpeta input/ debe existir y estar vacia.
-# -----------------------------------------------------------------------------
-
-if os.path.exists(INPUT_FOLDER):
-    for file in glob.glob(f"{INPUT_FOLDER}/*"):
-        os.remove(file)
-else:
-    os.makedirs(INPUT_FOLDER)
+REQUIRED_COLUMNS = ("driverId", "name", "certified", "wage-plan")
+SENSITIVE_COLUMNS = ("ssn", "location")
 
 
-    
-# Genera copias de los archivos en raw/
-# -----------------------------------------------------------------------------
+def read_csv_records(input_file):
+    """Read a CSV file and return its headers and records."""
+    input_file = Path(input_file)
 
-n = 1000
+    with input_file.open("r", encoding="utf-8", newline="") as file:
+        reader = csv.DictReader(file)
+        headers = reader.fieldnames
 
-for file in glob.glob(f"{DATA_FOLDER}/*"):
+        if headers is None:
+            raise ValueError("El archivo CSV debe incluir encabezados.")
+        if len(headers) != len(set(headers)):
+            raise ValueError("Los encabezados del CSV no pueden repetirse.")
 
-    with open(file, "r", encoding="utf-8") as f:
-        text = f.read()
+        records = list(reader)
 
-    for i in range(1, n + 1):
-
-        raw_filename_with_extension = os.path.basename(file)
-
-        raw_filename_without_extension = os.path.splitext(raw_filename_with_extension)[
-            0
-        ]
-
-        new_filename = f"{raw_filename_without_extension}_{i:05d}.txt"
-
-        with open(f"{INPUT_FOLDER}/{new_filename}", "w", encoding="utf-8") as f2:
-            f2.write(text)
-
-            
-  
-# Lectura de los archivos
-# -----------------------------------------------------------------------------
-
-start_time = time.time()
-
-sequence = []
-files = glob.glob(f"{INPUT_FOLDER}/*")
-for file in files:
-    with open(file, "r", encoding="utf-8") as f:
-        for line in f:
-            sequence.append((file, line))
-            
-
-            
-            
-            
-            
-# Mapper
-# -----------------------------------------------------------------------------
-
-pairs_sequence = []
-for _, line in sequence:
-    line = line.lower()
-    line = line.translate(str.maketrans("", "", string.punctuation))
-    line = line.replace("\n", "")
-    words = line.split()
-    pairs_sequence.extend([(word, 1) for word in words])
-    
-    
-    
-    
-# Shuffle and sort
-# -----------------------------------------------------------------------------
-
-pairs_sequence = sorted(pairs_sequence)
+    return headers, records
 
 
+def validate_required_columns(headers):
+    """Verify that the analytical export can identify each driver."""
+    missing_columns = sorted(set(REQUIRED_COLUMNS) - set(headers))
+
+    if missing_columns:
+        missing_columns = ", ".join(missing_columns)
+        raise ValueError(f"Faltan columnas requeridas: {missing_columns}.")
 
 
+def make_safe_records(records):
+    """Keep only the fields needed for the analytical driver export."""
+    return [
+        {
+            column: value
+            for column, value in record.items()
+            if column not in SENSITIVE_COLUMNS
+        }
+        for record in records
+    ]
 
-# Reducer
-# -----------------------------------------------------------------------------
 
-result = []
-for key, value in pairs_sequence:
-    if result and result[-1][0] == key:
-        result[-1] = (key, result[-1][1] + value)
-    else:
-        result.append((key, value))
+def write_json_records(records, output_file):
+    """Write records as UTF-8 JSON, creating the destination folder if necessary."""
+    output_file = Path(output_file)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
 
+    with output_file.open("w", encoding="utf-8") as file:
+        json.dump(records, file, ensure_ascii=False, indent=2)
 
 
-# La carpeta de salida debe estar vacia
-# -----------------------------------------------------------------------------
+def convert_csv_to_json(input_file, output_file):
+    """Validate, minimize and serialize driver data from CSV to JSON."""
+    headers, records = read_csv_records(input_file)
+    validate_required_columns(headers)
+    safe_records = make_safe_records(records)
+    write_json_records(safe_records, output_file)
+    return safe_records
 
-if os.path.exists(OUTPUT_FOLDER):
-    for file in glob.glob(f"{OUTPUT_FOLDER}/*"):
-        os.remove(file)
-else:
-    os.makedirs(OUTPUT_FOLDER)    
-        
-        
-        
 
-        
-        
-        
+def main():
+    """Create the classroom JSON export in the submission folder."""
+    convert_csv_to_json(INPUT_FILE, OUTPUT_FILE)
 
-# -----------------------------------------------------------------------------
 
-with open(f"{OUTPUT_FOLDER}/part-00000", "w", encoding="utf-8") as f:
-    for key, value in result:
-        f.write(f"{key}\t{value}\n")
-
-        
-        
-     
-        
-        
-        
-# Marcador de éxito
-# -----------------------------------------------------------------------------
-
-with open(f"{OUTPUT_FOLDER}/_SUCCESS", "w", encoding="utf-8") as f:
-    f.write("")        
-        
-
-        
-
-          
-        
-# Copia el resultado desde HDFS simulado al disco local
-# -----------------------------------------------------------------------------
-
-if os.path.exists(SUBMISSION_FOLDER):
-    for file in glob.glob(f"{SUBMISSION_FOLDER}/*"):
-        os.remove(file)
-else:
-    os.makedirs(SUBMISSION_FOLDER)
-
-for file in glob.glob(f"{OUTPUT_FOLDER}/*"):
-    shutil.copy2(file, SUBMISSION_FOLDER)
-    
-    
-
-    
-    
-# Reporte de tiempo de ejecución
-# -----------------------------------------------------------------------------
-
-end_time = time.time()
-print(f"Tiempo de ejecución: {end_time - start_time:.2f} segundos")
+if __name__ == "__main__":
+    main()
