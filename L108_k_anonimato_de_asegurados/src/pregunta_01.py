@@ -1,3 +1,10 @@
+import json
+import os
+
+import numpy as np
+import pandas as pd
+
+
 def pregunta_01():
     """
     Una aseguradora quiere publicar datos de sus afiliados para que un grupo
@@ -80,4 +87,72 @@ def pregunta_01():
         }
     """
 
-    raise NotImplementedError
+    k = 5
+    df = pd.read_csv("data/insurance.csv.gz")
+
+    original_qi = ["age", "sex", "bmi", "children", "region"]
+    original_sizes = df.groupby(original_qi)["charges"].transform("size")
+
+    df["age_group"] = pd.cut(
+        df["age"],
+        bins=[0, 29, 39, 49, 64],
+        labels=["18-29", "30-39", "40-49", "50-64"],
+    ).astype(str)
+    df["bmi_group"] = pd.cut(
+        df["bmi"],
+        bins=[-np.inf, 18.5, 25, 30, np.inf],
+        labels=["bajo peso", "normal", "sobrepeso", "obesidad"],
+        right=False,
+    ).astype(str)
+    df["children_group"] = pd.cut(
+        df["children"],
+        bins=[-1, 0, 2, np.inf],
+        labels=["0", "1-2", "3+"],
+    ).astype(str)
+
+    schemes = {
+        "with_children": ["age_group", "sex", "bmi_group", "children_group", "region"],
+        "without_children": ["age_group", "sex", "bmi_group", "region"],
+    }
+
+    results = {}
+    published_data = {}
+    for name, qi in schemes.items():
+        sizes = df.groupby(qi)["charges"].transform("size")
+        published = df[sizes >= k]
+
+        diversity = published.groupby(qi)["smoker"].transform("nunique")
+        no_diversity = published[diversity == 1]
+
+        results[name] = {
+            "quasi_identifiers": qi,
+            "equivalence_classes": int(df.groupby(qi).ngroups),
+            "k_before_suppression": int(sizes.min()),
+            "suppressed_records": int((sizes < k).sum()),
+            "published_records": int(len(published)),
+            "published_classes": int(published.groupby(qi).ngroups),
+            "classes_without_smoker_diversity": int(no_diversity.groupby(qi).ngroups),
+            "records_without_smoker_diversity": int(len(no_diversity)),
+        }
+        published_data[name] = published[qi + ["smoker", "charges"]]
+
+    selected = min(results, key=lambda name: results[name]["suppressed_records"])
+    published = published_data[selected]
+
+    report = {
+        "original_k": int(original_sizes.min()),
+        "original_unique_records": int((original_sizes == 1).sum()),
+        "schemes": results,
+        "selected_scheme": selected,
+        "mean_charges_original": round(float(df["charges"].mean()), 4),
+        "mean_charges_published": round(float(published["charges"].mean()), 4),
+        "smoker_rate_original": round(float((df["smoker"] == "yes").mean()), 4),
+        "smoker_rate_published": round(float((published["smoker"] == "yes").mean()), 4),
+    }
+
+    os.makedirs("submission", exist_ok=True)
+    with open("submission/privacy_report.json", "w", encoding="utf-8") as file:
+        json.dump(report, file, ensure_ascii=False, indent=2)
+    published.to_csv("submission/insurance_published.csv", index=False)
+
+    return report
