@@ -1,3 +1,10 @@
+import json
+import os
+import re
+
+import pandas as pd
+
+
 def main():
     """
     Antes de limpiar o analizar un conjunto de datos, un analista debe
@@ -48,4 +55,74 @@ def main():
         }
     """
 
-    raise NotImplementedError
+    required_columns = [
+        "supplier_id",
+        "supplier",
+        "country",
+        "city",
+        "purchase_date",
+        "amount",
+        "discount",
+        "weight",
+        "units",
+        "unit_price",
+        "contact_email",
+    ]
+
+    df = pd.read_csv(
+        "data/ventas.csv.gz",
+        dtype=str,
+        keep_default_na=False,
+        encoding="utf-8",
+    )
+    df.columns = [
+        re.sub(r"\s+", "_", column.replace("﻿", "").strip().lower())
+        for column in df.columns
+    ]
+
+    is_missing = df.apply(lambda column: column.str.strip().isin(["", "N/A"]))
+
+    email_pattern = r"[^@\s]+@[^@\s]+\.[^@\s]+"
+    invalid_email_count = 0
+    if "contact_email" in df.columns:
+        emails = df["contact_email"].str.strip()
+        invalid_email_count = int((~emails.str.fullmatch(email_pattern)).sum())
+
+    invalid_unit_count = 0
+    if "units" in df.columns:
+        units = pd.to_numeric(df["units"].where(~is_missing["units"]), errors="coerce")
+        units = units.dropna()
+        invalid_unit_count = int(((units <= 0) | (units % 1 != 0)).sum())
+
+    duplicate_supplier_id_row_count = 0
+    if "supplier_id" in df.columns:
+        duplicate_supplier_id_row_count = int(
+            df["supplier_id"].str.strip().duplicated(keep=False).sum()
+        )
+
+    country_values = []
+    if "country" in df.columns:
+        country_values = sorted(df["country"].unique().tolist())
+
+    report = {
+        "row_count": int(len(df)),
+        "column_count": int(df.shape[1]),
+        "missing_required_columns": sorted(
+            set(required_columns) - set(df.columns)
+        ),
+        "unexpected_columns": sorted(set(df.columns) - set(required_columns)),
+        "duplicate_row_count": int(df.duplicated().sum()),
+        "duplicate_supplier_id_row_count": duplicate_supplier_id_row_count,
+        "missing_value_count_by_column": {
+            column: int(is_missing[column].sum()) for column in df.columns
+        },
+        "invalid_email_count": invalid_email_count,
+        "invalid_unit_count": invalid_unit_count,
+        "country_values": country_values,
+    }
+
+    os.makedirs("submission", exist_ok=True)
+    with open("submission/data_quality_report.json", "w", encoding="utf-8") as file:
+        json.dump(report, file, ensure_ascii=False, indent=2)
+
+    return report
